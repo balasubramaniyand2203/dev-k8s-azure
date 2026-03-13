@@ -1,0 +1,61 @@
+trigger:
+  branches:
+    include:
+      - poc-setup
+      - main
+
+variables:
+  # The login server is needed for the Kubernetes deployment step
+  acrLoginServer: 'technophileacrdev123.azurecr.io'
+  tag: '$(Build.BuildId)'
+
+stages:
+- stage: Build
+  displayName: 'Build and Push Stage'
+  jobs:
+  - job: BuildAndPush
+    pool:
+      name: 'linux-agents'
+    steps:
+    - task: Docker@2
+      displayName: 'Build and Push API'
+      inputs:
+        containerRegistry: 'ACR-Docker-Connection' # Use your existing Service Connection
+        repository: 'server-api'
+        command: 'buildAndPush'
+        Dockerfile: 'src/server-api/Dockerfile'
+        tags: |
+          $(tag)
+
+    - task: Docker@2
+      displayName: 'Build and Push UI'
+      inputs:
+        containerRegistry: 'ACR-Docker-Connection'
+        repository: 'client-app'
+        command: 'buildAndPush'
+        Dockerfile: 'src/client-app/Dockerfile'
+        tags: |
+          $(tag)
+
+- stage: Deploy
+  displayName: 'Deploy to AKS Stage'
+  dependsOn: Build
+  jobs:
+  - job: DeployToAKS
+    pool:
+      name: 'linux-agents'
+    steps:
+    - task: KubernetesManifest@1
+      displayName: 'Deploy to AKS'
+      inputs:
+        action: 'deploy'
+        connectionType: 'azureResourceManager' 
+        azureSubscriptionConnection: 'Azure-Service-Connection'
+        azureResourceGroup: 'technophile'
+        kubernetesCluster: 'technophile-aks-dev'
+        namespace: 'default'
+        manifests: |
+          $(System.DefaultWorkingDirectory)/k8s/deployment.yaml
+        containers: |
+          $(acrLoginServer)/server-api:$(tag)
+          $(acrLoginServer)/client-app:$(tag)
